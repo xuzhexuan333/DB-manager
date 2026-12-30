@@ -1,0 +1,368 @@
+{
+  "info": {
+    "name": "Mini DBMind - 异常处理测试",
+    "description": "用于验证 GlobalExceptionHandler 改造。\n\n使用前：\n1. 启动 MySQL 并执行 sql/init.sql\n2. 设置环境变量 MYSQL_ROOT_PASSWORD、DBMIND_AES_KEY 后启动应用\n3. 直接导入本 Collection（已内置 baseUrl 变量），按顺序用 Collection Runner 执行\n\n说明：\n- 01~07 对应全局异常处理：400/404/405/415\n- 08~10 为重名 409 流程（走 Service 原有校验），并自动清理测试数据\n- 并发触发的 DuplicateKeyException -> 409 无法用普通请求稳定复现，建议用单元测试验证",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:8080"
+    }
+  ],
+  "item": [
+    {
+      "name": "00 健康检查",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+              "pm.test(\"统一返回结构\", () => {",
+              "    const body = pm.response.json();",
+              "    pm.expect(body.code).to.eql(200);",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "url": {
+          "raw": "{{baseUrl}}/api/health",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "health"]
+        },
+        "description": "确认服务已启动"
+      }
+    },
+    {
+      "name": "01 参数校验失败 -> 400",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 400\", () => pm.response.to.have.status(400));",
+              "const body = pm.response.json();",
+              "pm.test(\"业务码 400\", () => pm.expect(body.code).to.eql(400));",
+              "pm.test(\"返回字段错误明细\", () => {",
+              "    pm.expect(body.data).to.have.property(\"datasourceName\");",
+              "    pm.expect(body.data.datasourceName).to.eql(\"数据源名称不能为空\");",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"dbType\": \"MYSQL\",\n  \"host\": \"localhost\",\n  \"port\": 3307,\n  \"databaseName\": \"dbmind\",\n  \"username\": \"root\",\n  \"password\": \"root123456\"\n}",
+          "options": { "raw": { "language": "json" } }
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/datasources",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "datasources"]
+        },
+        "description": "故意缺少 datasourceName，验证 @Valid 失败返回 400 而不是 500"
+      }
+    },
+    {
+      "name": "02 非法 JSON -> 400",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 400\", () => pm.response.to.have.status(400));",
+              "const body = pm.response.json();",
+              "pm.test(\"业务码 400\", () => pm.expect(body.code).to.eql(400));",
+              "pm.test(\"提示请求体格式错误\", () => pm.expect(body.message).to.eql(\"请求体缺失或格式不正确\"));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"datasourceName\":",
+          "options": { "raw": { "language": "json" } }
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/datasources",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "datasources"]
+        },
+        "description": "非法 JSON，验证 HttpMessageNotReadableException 返回 400"
+      }
+    },
+    {
+      "name": "03 路径参数类型错误 -> 400",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 400\", () => pm.response.to.have.status(400));",
+              "const body = pm.response.json();",
+              "pm.test(\"业务码 400\", () => pm.expect(body.code).to.eql(400));",
+              "pm.test(\"提示参数格式错误\", () => pm.expect(body.message).to.eql(\"请求参数格式不正确\"));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "url": {
+          "raw": "{{baseUrl}}/api/datasources/abc",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "datasources", "abc"]
+        },
+        "description": "id 传非数字，验证 MethodArgumentTypeMismatchException 返回 400"
+      }
+    },
+    {
+      "name": "04 未知路由 -> 404",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 404\", () => pm.response.to.have.status(404));",
+              "const body = pm.response.json();",
+              "pm.test(\"业务码 404\", () => pm.expect(body.code).to.eql(404));",
+              "pm.test(\"提示接口不存在\", () => pm.expect(body.message).to.eql(\"接口不存在\"));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "url": {
+          "raw": "{{baseUrl}}/api/not-exist",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "not-exist"]
+        },
+        "description": "不存在的路由，修复前会被 Exception 兜底成 500"
+      }
+    },
+    {
+      "name": "05 请求方法不支持 -> 405",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 405\", () => pm.response.to.have.status(405));",
+              "const body = pm.response.json();",
+              "pm.test(\"业务码 405\", () => pm.expect(body.code).to.eql(405));",
+              "pm.test(\"提示方法不支持\", () => pm.expect(body.message).to.eql(\"请求方法不支持\"));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "DELETE",
+        "url": {
+          "raw": "{{baseUrl}}/api/datasources",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "datasources"]
+        },
+        "description": "/api/datasources 只支持 GET/POST，DELETE 应返回 405"
+      }
+    },
+    {
+      "name": "06 Content-Type 不支持 -> 415",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 415\", () => pm.response.to.have.status(415));",
+              "const body = pm.response.json();",
+              "pm.test(\"业务码 415\", () => pm.expect(body.code).to.eql(415));",
+              "pm.test(\"提示 Content-Type 不支持\", () => pm.expect(body.message).to.eql(\"Content-Type 不支持\"));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "text/plain" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "hello",
+          "options": { "raw": { "language": "text" } }
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/datasources",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "datasources"]
+        },
+        "description": "请求体不是 JSON，验证 HttpMediaTypeNotSupportedException 返回 415"
+      }
+    },
+    {
+      "name": "07 数据源不存在 -> 404",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 404\", () => pm.response.to.have.status(404));",
+              "const body = pm.response.json();",
+              "pm.test(\"业务码 404\", () => pm.expect(body.code).to.eql(404));",
+              "pm.test(\"提示数据源不存在\", () => pm.expect(body.message).to.eql(\"数据源不存在\"));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "url": {
+          "raw": "{{baseUrl}}/api/datasources/99999",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "datasources", "99999"]
+        },
+        "description": "验证原有 BusinessException(404) 映射保持正常"
+      }
+    },
+    {
+      "name": "08 创建测试数据源（为重名测试准备）",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.collectionVariables.set(\"dupName\", \"postman-dup-\" + Date.now());"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+              "const body = pm.response.json();",
+              "pm.test(\"创建成功且返回 id\", () => {",
+              "    pm.expect(body.code).to.eql(200);",
+              "    pm.expect(body.data.id).to.be.a(\"number\");",
+              "});",
+              "pm.collectionVariables.set(\"createdId\", body.data.id);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"datasourceName\": \"{{dupName}}\",\n  \"dbType\": \"MYSQL\",\n  \"host\": \"localhost\",\n  \"port\": 3307,\n  \"databaseName\": \"dbmind\",\n  \"username\": \"root\",\n  \"password\": \"root123456\"\n}",
+          "options": { "raw": { "language": "json" } }
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/datasources",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "datasources"]
+        },
+        "description": "创建一条名称唯一的测试数据源，供下一条重名测试使用"
+      }
+    },
+    {
+      "name": "09 重名创建 -> 409",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 409\", () => pm.response.to.have.status(409));",
+              "const body = pm.response.json();",
+              "pm.test(\"业务码 409\", () => pm.expect(body.code).to.eql(409));",
+              "pm.test(\"提示数据源名称已存在\", () => pm.expect(body.message).to.eql(\"数据源名称已存在\"));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"datasourceName\": \"{{dupName}}\",\n  \"dbType\": \"MYSQL\",\n  \"host\": \"localhost\",\n  \"port\": 3307,\n  \"databaseName\": \"dbmind\",\n  \"username\": \"root\",\n  \"password\": \"root123456\"\n}",
+          "options": { "raw": { "language": "json" } }
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/datasources",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "datasources"]
+        },
+        "description": "使用上一条创建的名称再次创建，验证 409（走 Service 原有重名校验）。需先执行 08"
+      }
+    },
+    {
+      "name": "10 清理测试数据源",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if (!pm.collectionVariables.get(\"createdId\")) {",
+              "    console.log(\"没有 createdId，跳过清理\");",
+              "    pm.execution.skipRequest();",
+              "}"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+              "const body = pm.response.json();",
+              "pm.test(\"删除成功\", () => pm.expect(body.code).to.eql(200));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "DELETE",
+        "url": {
+          "raw": "{{baseUrl}}/api/datasources/{{createdId}}",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "datasources", "{{createdId}}"]
+        },
+        "description": "删除 08 创建的测试数据源；需在 08 之后执行"
+      }
+    }
+  ]
+}
